@@ -9,7 +9,7 @@ fn main() {
     for (name, path) in fonts {
         match std::fs::read(path) {
             // 폰트 이름과 크기 출력
-            Ok(bytes) => println!("{} 폰트: {} 바이트", name, bytes.len()),
+            Ok(bytes) => println!("{} 폰트: {} KB", name, bytes.len() / 1024),
             Err(e) => println!("{} 폰트 읽기 실패: {}", name, e),
         }
     }
