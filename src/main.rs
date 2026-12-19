@@ -171,4 +171,65 @@ fn main() {
         // 모양이 없는 글리프 (예: 공백)
         None => println!("영문 빈 글리프"),
     }
+
+    // 글리프 종류별 개수 세기
+    let (mut simple, mut composite, mut empty) = (0, 0, 0);
+
+    for code in 0xAC00u32..=0xD7A3u32 {
+        // 숫자를 글자로 바꾸고, cmap에서 글리프 번호 찾기 (실패시 건너뛰기)
+        let Some(ch) = char::from_u32(code) else {
+            continue;
+        };
+        let Some(gid) = kor_cmap.map_codepoint(ch) else {
+            continue;
+        };
+
+        // 글리프를 꺼내서 종류별로 카운트한다
+        match kor_loca.get_glyf(gid, &kor_glyf).expect("글리프 읽기 실패") {
+            Some(Glyph::Simple(_)) => simple += 1,
+            Some(Glyph::Composite(_)) => composite += 1,
+            None => empty += 1,
+        }
+    }
+    println!("단순 {} / 합성 {} / 빈 글리프 {}", simple, composite, empty);
+
+    // 영문 폰트의 cmap에 등록된 모든 (글자번호, 글리프 번호) 쌍을 돌면서
+    // 글자번호 구간별로 몇 개인지 세어 봐요
+    // let (mut basic, mut pua, mut supp_pua, mut other) = (0, 0, 0, 0);
+
+    // iter() 지원 안함 -> 한글의 codepoint로 순회
+    // for (code, _gid) in eng_cmap.iter() {
+    //     match code {
+    //         0x0000..=0xDFFF => basic += 1,     //일반 글자 영역
+    //         0xE000..=0xF8FF => pua += 1,       // 사용자영역 (아이콘 다수)
+    //         0xF000..=0x10FFF => supp_pua += 1, // 보조 사용자 영역 (Material 아이콘 등)
+    //         _ => other += 1,                   // 그 밖의 영역
+    //     }
+    // }
+
+    // println!(
+    //     "영문- 일반 {} / 사용자 영역 {} / 보조영역 {} / 기타 {}",
+    //     basic, pua, supp_pua, other
+    // );
+
+    let basic = count_range(&eng_cmap, 0x0000, 0xD7FF);
+    let pua = count_range(&eng_cmap, 0xE000, 0xF8FF);
+    let supp_pua = count_range(&eng_cmap, 0xF900, 0xEFFFF);
+    let other = count_range(&eng_cmap, 0xF0000, 0x10FFFF);
+    let total = basic + pua + supp_pua + other;
+    println!(
+        "영문- 일반 {} / 사용자 영역 {} / 보조영역 {} / 기타 {} : 합계 {}",
+        basic, pua, supp_pua, other, total
+    );
+}
+
+fn count_range(cmap: &read_fonts::tables::cmap::Cmap, start: u32, end: u32) -> usize {
+    // start부터 end까지 (끝 포함) 번호를 하나씩 확인
+    (start..=end)
+        // 번호를 글자로 바꿔요 (잘못된 번호는 건너뛰어요)
+        .filter_map(char::from_u32)
+        // cmap에 글리프가 있는 글자만 남겨요
+        .filter(|&ch| cmap.map_codepoint(ch).is_some())
+        // 남은 개수를 세요
+        .count()
 }
