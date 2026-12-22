@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 read-fonts = "0.47.0"
+write-fonts = "0.56.0"

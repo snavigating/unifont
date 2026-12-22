@@ -3,6 +3,9 @@
 
 use read_fonts::tables::glyf::Glyph;
 use read_fonts::{FontRef, TableProvider};
+use std::collections::BTreeSet;
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 fn main() {
     /*
@@ -118,13 +121,17 @@ fn main() {
     // table_directory.table_records()가 표 목록을 돌려줌
     for record in kor_font.table_directory.table_records() {
         // tag()는 표 이름이고, 4글자짜리 이름표예요 (예: glyf, cmap)
-        println!("한글 폰트 저장 표: {}", record.tag());
+        print!("한글 폰트 저장 표: {}", record.tag());
     }
+
+    println!();
 
     for record in eng_font.table_directory.table_records() {
         // tag()는 표 이름이고, 4글자짜리 이름표예요 (예: glyf, cmap)
-        println!("영문 폰트 저장 표: {}", record.tag());
+        print!("영문 폰트 저장 표: {}", record.tag());
     }
+
+    println!();
 
     // 한글 글자의 윤곽선 확인하기
     // loca (위치표)와 glyf(모양표) 꺼내기
@@ -221,6 +228,166 @@ fn main() {
         "영문- 일반 {} / 사용자 영역 {} / 보조영역 {} / 기타 {} : 합계 {}",
         basic, pua, supp_pua, other, total
     );
+
+    // 영문 폰트의 camp에서 완성형 한글 범위에 글리프가 있는 글자 개수 확인
+    let overlap = count_range(&eng_cmap, 0xAC00, 0x7A3);
+
+    // 0이면 충돌이 없고, 0보다 크면 그 개수만큼 겹침
+    println!("영문 폰트 안의 완성형 한글: {}자", overlap);
+
+    // 영문 사용자 영역의 첫글자와 마지막 글자의 글리프 번호 출력
+    // 0xE0A0: Poerline 아이콘 시작 근추, 0xF8FF: 영역의 끝
+    for code in [0xE0A0u32, 0xE700u32, 0xF000u32, 0xF8FFu32, 0xF0001u32] {
+        // 숫자를 글자로 바꿔요 (실패시 건너뛰기)
+        if let Some(ch) = char::from_u32(code) {
+            // 글리프 번호를 찾아 출력
+            println!("U+{:X} -> {:?}", code, eng_cmap.map_codepoint(ch));
+        }
+    }
+
+    // 영문 글리프 숫자 세기
+    // 일반 영역(basic): 0x0000, 0xD7FF
+    // 사용자 영역(pua): 0xE000, 0xF8FF
+    // 그밖의 일반(supp_pua): 0xF900, 0xEFFFF
+    // 보조 사용자(other): 0xF0000, 0x10FFFF
+
+    // 등록된 영문 글리프 번호 별도로 저장 (mut 변수)
+    let mut basic_gid: HashSet<u32> = HashSet::new();
+    let mut pua_gid: HashSet<u32> = HashSet::new();
+    let mut supp_pua_gid: HashSet<u32> = HashSet::new();
+    let mut other_gid: HashSet<u32> = HashSet::new();
+    let mut total_gid: HashSet<u32> = HashSet::new();
+    let mut new_eng_gid: HashSet<u16> = HashSet::new();
+    let area = vec![
+        // 영역, 시작, 끝
+        ("basic", 0x0000, 0xD7FF),
+        ("pua", 0xE000, 0xF8FF),
+        ("supp_pua", 0xF900, 0xEFFFF),
+        ("other", 0xF0000, 0x10FFFF),
+    ];
+
+    for &(region, start, end) in &area {
+        for code in start..=end {
+            let Some(ch) = char::from_u32(code) else {
+                continue;
+            };
+            let Some(gid) = eng_cmap.map_codepoint(ch) else {
+                continue;
+            };
+            let gid32 = gid.to_u32();
+            let gid16 = gid32 as u16;
+            total_gid.insert(gid32);
+            new_eng_gid.insert(gid16);
+            // 영역에 맞춰 HashSet에 입력한다.
+            let _ = match region {
+                "basic" => basic_gid.insert(gid32),
+                "pua" => pua_gid.insert(gid32),
+                "supp_pua" => supp_pua_gid.insert(gid32),
+                "other" => other_gid.insert(gid32),
+                _ => false,
+            };
+        }
+    }
+    let sum = basic_gid.len() + pua_gid.len() + supp_pua_gid.len() + other_gid.len();
+
+    println!(
+        "영문: basic {}개, pua {}개, supp_pua {}개, other {}개, 총 {}개, all {}개, #0 {}",
+        basic_gid.len(),
+        pua_gid.len(),
+        supp_pua_gid.len(),
+        other_gid.len(),
+        sum,
+        total_gid.len(),
+        total_gid.contains(&0)
+    );
+    println!("영문: gid16: {}개", new_eng_gid.len());
+
+    // 등록된 한글 글리프 번호 저장 (mut 변수)
+    let mut simple: HashSet<u32> = HashSet::new();
+    let mut composite: HashSet<u32> = HashSet::new();
+    let mut empty: HashSet<u32> = HashSet::new();
+    let mut tot: HashSet<u32> = HashSet::new();
+    let mut new_kor_gid: HashSet<u16> = HashSet::new();
+
+    for code in 0xAC00u32..=0xD7A3u32 {
+        // 숫자를 글자로 바꾸고, cmap에서 글리프 번호 찾기 (실패시 건너뛰기)
+        let Some(ch) = char::from_u32(code) else {
+            continue;
+        };
+        let Some(gid) = kor_cmap.map_codepoint(ch) else {
+            continue;
+        };
+        let gid32 = gid.to_u32();
+        let gid16 = gid32 as u16;
+        tot.insert(gid32);
+        new_kor_gid.insert(gid16);
+
+        // 글리프를 꺼내서 종류별로 카운트한다
+        let _ = match kor_loca.get_glyf(gid, &kor_glyf).expect("글리프 읽기 실패") {
+            Some(Glyph::Simple(_)) => simple.insert(gid32),
+            Some(Glyph::Composite(_)) => composite.insert(gid32),
+            None => empty.insert(gid32),
+        };
+    }
+    let sum = simple.len() + composite.len() + empty.len();
+    println!(
+        "한글: simple {}개, 합성 {}개, 빈 글리프 {}개, 합 {}, all {} #0 {}",
+        simple.len(),
+        composite.len(),
+        empty.len(),
+        sum,
+        tot.len(),
+        tot.contains(&0)
+    );
+    println!("한글: gid16: {}개", new_kor_gid.len());
+
+    // BTreeSet -> HashMap 변환
+    let mut keep = BTreeSet::new(); // 남길 옛 번호 (정렬됨)
+    keep.insert(76);
+    // keep.insert(0);
+    keep.insert(36);
+
+    // 정렬된 순서대로 돌며 (엣 번호 -> 새 번호) 표를 만들어요
+    let mut map = HashMap::new();
+    for (new_id, &old_id) in keep.iter().enumerate() {
+        map.insert(old_id, new_id);
+    }
+    // 엣 36의 새 번호를 찾아요
+    println!("{:?}", map.get(&36));
+
+    // 영문 HashSet -> BTreeSet 변환
+    let temp = new_eng_gid.clone();
+    let new_eng_keep: BTreeSet<u16> = temp.into_iter().collect();
+    // 신규 영문 HashMap 변환
+    let new_eng_hashmap = make_map(&new_eng_keep, 0);
+    println!(
+        "영문: 글자수 {}, #0 {:?}",
+        new_eng_hashmap.len(),
+        new_eng_hashmap.get(&0)
+    );
+
+    // 한글 HashSet -> BTreeSet 변환
+    let temp = new_kor_gid.clone();
+    let new_kor_keep: BTreeSet<u16> = temp.into_iter().collect();
+    // 신규 한글 HashMap 변환
+    let new_kor_hashmap = make_map(&new_kor_keep, 18162);
+    println!(
+        "한글: 글자수 {}, #18162 {:?}",
+        new_kor_hashmap.len(),
+        new_kor_hashmap.get(&18162)
+    );
+}
+
+//남긴 옛 번호 집합을 받아서 대응표를 만듬 (옛 번호 -> 새 번호)
+fn make_map(keep: &BTreeSet<u16>, start: u16) -> HashMap<u16, u16> {
+    let mut map = HashMap::new();
+
+    // 오름차순으로 돌면서 순번을 붙여요
+    for (i, &old_id) in keep.iter().enumerate() {
+        // 새번호 = 시작번호 + 순번
+        map.insert(old_id, start + i as u16);
+    }
+    map
 }
 
 fn count_range(cmap: &read_fonts::tables::cmap::Cmap, start: u32, end: u32) -> usize {
